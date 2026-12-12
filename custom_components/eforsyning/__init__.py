@@ -1,5 +1,7 @@
 """The Eforsyning integration."""
 from __future__ import annotations
+
+import asyncio
 from custom_components.eforsyning.coordinator import EforsyningUpdateCoordinator
 
 from homeassistant.config_entries import ConfigEntry
@@ -48,10 +50,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         installation_id,
     )
     coordinator = EforsyningUpdateCoordinator(hass, api, entry)
-    # If you do not want to retry setup on failure, use
-    #await coordinator.async_refresh()
-    # This one repeats connecting to the API until first success.
-    await coordinator.async_config_entry_first_refresh()
+    # Fetch the first data in the background so Home Assistant startup does
+    # not wait for the login and download. The sensors show no value until
+    # the data has arrived.
+    # If it fails, try again after 30 s, then 1, 2, 4 min and so on, at most
+    # every 30 min, instead of waiting for the regular 6 hour update.
+    async def _first_refresh() -> None:
+        delay = 30
+        await coordinator.async_refresh()
+        while not coordinator.last_update_success:
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 1800)
+            await coordinator.async_refresh()
+
+    entry.async_create_background_task(
+        hass, _first_refresh(), "eforsyning first refresh"
+    )
 
     # Add the HomeAssistant specific API to the eForsyning integration.
     # The Sensor entity in the integration will call function here to do its thing.
