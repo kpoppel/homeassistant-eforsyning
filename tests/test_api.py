@@ -27,11 +27,22 @@ def make_api() -> Eforsyning:
 def test_authenticate_uses_api_server_and_returns_true() -> None:
     api = make_api()
 
-    # authenticate() makes three requests in order: find the supplier API
-    # server, obtain a token, and log in. These responses replace that entire
+    # authenticate() makes three requests in order: fetch the central plant
+    # list, obtain a token, and log in. These responses replace that entire
     # network conversation. The list is consumed one item per requests.get().
+    # The plant list is a JSON array of plants; the matching plant provides
+    # the appServerUri for the supplier's data API.
     responses = [
-        response(200, {"AppServerUri": "https://supplier.example/"}),
+        response(
+            200,
+            [
+                {
+                    "forsyningId": "supplier",
+                    "route": "supplier-route",
+                    "appServerUri": "https://supplier.example/",
+                }
+            ],
+        ),
         response(200, {"Token": "server-token"}),
         response(200, {"Result": 1}),
     ]
@@ -48,8 +59,8 @@ def test_authenticate_uses_api_server_and_returns_true() -> None:
     # Calls made through a Mock are recorded. These assertions verify both the
     # number of network calls and that later URLs use the discovered server.
     assert get.call_count == 3
-    assert (
-        get.call_args_list[0].args[0].endswith("GetVaerkSettings?forsyningid=supplier")
+    assert get.call_args_list[0].args[0].endswith(
+        "GetVaerkerMedEforsyningerForTekniker"
     )
     assert get.call_args_list[1].args[0] == (
         "https://supplier.example/system/getsecuritytoken/project/app/consumer/user"
@@ -66,7 +77,15 @@ def test_authenticate_returns_false_for_empty_token() -> None:
     # The first response is valid, but the empty token is an authentication
     # failure. This is a separate example of a short response sequence.
     responses = [
-        response(200, {"AppServerUri": "https://supplier.example/"}),
+        response(
+            200,
+            [
+                {
+                    "forsyningId": "supplier",
+                    "appServerUri": "https://supplier.example/",
+                }
+            ],
+        ),
         response(200, {"Token": ""}),
     ]
 

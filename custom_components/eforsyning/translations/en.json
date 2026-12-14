@@ -1,16 +1,21 @@
 {
     "config": {
         "step": {
+            "supplier": {
+                "data": {
+                    "supplierid": "Supplier"
+                },
+                "title": "Select your supplier"
+            },
             "user": {
                 "data": {
                     "username": "User name",
                     "password": "Password",
-                    "supplierid": "Supplier ID (11111111-1111-1111-1111-111111111111)",
                     "billing_period_skew": "Billing July to June?",
                     "is_water_supply": "Check for Water supply or unchecked for heating",
                     "entityname": "Optional - set entity name prefix (if you have more meters)"
                 },
-                "title": "Enter username, password and supplier id"
+                "title": "Enter username and password"
             },
             "installation": {
                 "data": {

@@ -1,10 +1,17 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "Connect to the device",
+      "supplier": {
+        "title": "Select your supplier",
         "data": {
-          "host": "Host"
+          "supplierid": "Supplier"
+        }
+      },
+      "user": {
+        "title": "Enter username and password",
+        "data": {
+          "username": "User name",
+          "password": "Password"
         }
       },
       "installation": {

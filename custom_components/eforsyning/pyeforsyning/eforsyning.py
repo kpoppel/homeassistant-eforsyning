@@ -24,6 +24,42 @@ class HTTPFailed(Exception):
     """Exception class for API HTTP failures"""
 
 
+# Central plant list published by eforsyning.dk. It can be fetched without
+# authentication and contains one entry per supplier, including the
+# appServerUri used to reach the supplier's data API.
+PLANT_LIST_URL = (
+    "https://umbraco.eforsyning.dk/umbraco/dff/dffapi/"
+    "GetVaerkerMedEforsyningerForTekniker"
+)
+
+
+def fetch_plants(timeout: int = 10) -> list:
+    """Fetch the central supplier plant list (unauthenticated).
+
+    Returns the raw list of plant dictionaries as published by the API.
+    Raises HTTPFailed if the request fails or the response is not a list.
+    """
+    result = None
+    try:
+        result = requests.get(PLANT_LIST_URL, timeout=timeout)
+        result.raise_for_status()
+    except requests.exceptions.RequestException as err:
+        raise HTTPFailed(f"Failure fetching plant list: {err}")
+
+    try:
+        plants = result.json()
+    except ValueError as err:
+        raise HTTPFailed(
+            f"Plant list response is not JSON (status {result.status_code}): "
+            f"{result.text[:200]}"
+        )
+
+    if not isinstance(plants, list):
+        raise HTTPFailed(f"Unexpected plant list response: {str(plants)[:200]}")
+
+    return plants
+
+
 class Eforsyning:
     """
     Primary exported interface for eforsyning.dk API wrapper.
@@ -375,28 +411,7 @@ class Eforsyning:
         ## has been removed (returns a 404 HTML page). The site now uses a
         ## central plant list on umbraco.eforsyning.dk which contains the
         ## appServerUri for every supplier. We look up our forsyningId there.
-        settingsURL = (
-            "https://umbraco.eforsyning.dk/umbraco/dff/dffapi/"
-            "GetVaerkerMedEforsyningerForTekniker"
-        )
-        result = None
-        try:
-            result = requests.get(
-                settingsURL,
-                headers=self._create_headers(),
-                timeout=10,
-            )
-            result.raise_for_status()
-        except requests.exceptions.RequestException as err:
-            raise HTTPFailed(f"Failure fetching plant list: {err}")
-
-        try:
-            plants = result.json()
-        except ValueError as err:
-            raise HTTPFailed(
-                f"Plant list response is not JSON (status {result.status_code}): "
-                f"{result.text[:200]}"
-            )
+        plants = fetch_plants()
 
         match = next(
             (

@@ -51,8 +51,8 @@ The tests are split into two layers:
 * `tests/test_api.py` tests the pure API client's HTTP contract. Every response is
   mocked, so these tests never contact the internet.
 * `tests/test_config_flow.py` tests the Home Assistant config-flow layer. The API
-  client's `authenticate` method is mocked, so this test also never contacts the
-  internet.
+  client's `authenticate` method and the central plant list fetch
+  (`fetch_plants`) are mocked, so this test also never contacts the internet.
 
 When changing the API response parsing, add or update tests in `test_api.py` with
 representative JSON responses. When changing config flow, coordinator, or sensor
@@ -65,26 +65,32 @@ at the boundary.
 Fully configurable through config flow.
   1. Head to configuration --> integration
   2. Add new and search for eforsyning
-  3. Enter credentials and send
+  3. Select your supplier from the dropdown
+  4. Enter credentials and send
 
-### Credentials and supplier ID
-This part is a little tricky, but hang on:
+### Supplier selection
+The first step of the config flow lets you pick your supplier from a dropdown.
+The list is fetched unauthenticated from the central eforsyning plant list
+(`GetVaerkerMedEforsyningerForTekniker` on `umbraco.eforsyning.dk`), which
+contains every supplier with a human-readable name. No browser developer
+tools or hunting for IDs is needed anymore.
+
+If the plant list cannot be reached, the flow aborts with a "cannot connect"
+error - try again later.
+
+**Fallback:** if your supplier is missing from the list (for example a new or
+renamed plant), the selector accepts a custom value. You can paste the raw
+supplier ID (a UUID like `11111111-1111-1111-1111-111111111111`) directly.
+It can be found in the URL of your supplier's login page on
+[eforsyning.dk](https://eforsyning.dk), or in the `forsyningId` field of the
+plant list response.
+
+### Credentials
   1. Username and password is the credentials written on the bill, and the ones you use to
      login with on the website normally.
      **Note that _only_ the credentials from the bill is supported as login method. Alternative login methods use path which is not implemented.**
-  2. The supplier ID is a little more involved
-  3. Visit the main page for [eforsyning](https://eforsyning.dk).
-  4. If you are redirected to the login site of your regional supplier, click the small
-      link "change supplier" (skift forsyning) to clear that cookie and go back.
-  5. On the web page you must find your supplier, and click it.  You are redirected to the
-     login page for your supplier.
-  6. Press F12 in your browser (chrome at least) to get the developer tools.
-     Select the "Network" tab and type "getv" in the search field.
-  7. Use your username and login credentials to login.
-  8. In the Network traffic you should see a single line like this:
-     `https://<SUPPLIER URL>/umbraco/dff/dffapi/GetVaerkSettings?forsyningid=<SUPPLIER ID (lots of digits and letters)>`
-  9. Copy these numbers and letters into Home Assistant along with your user name and password, and you should be ready to go.
-  10. The configuration features selection of the installation to use which is practical if you have
+  2. After the credentials are validated, the flow shows the installations found
+     on your account. Select the installation to use - this is practical if you have
      more than one on your account. Create more entries if you want to pull more installations.
 
 ## State and attributes

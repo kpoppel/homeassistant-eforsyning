@@ -53,9 +53,11 @@ async def test_setup_entry_uses_mocked_api(hass, enable_custom_integrations) -> 
             new=AsyncMock(),
         ) as forward_setups,
     ):
-        # async_setup loads the integration, creates the coordinator, performs
-        # its first refresh, and stores it in hass.data.
+        # async_setup loads the integration, creates the coordinator, and
+        # stores it in hass.data. The first refresh runs as a background
+        # task, so wait for pending tasks to finish before asserting.
         assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
 
     # The fake API result crossed the same coordinator boundary as real data.
     assert hass.data[DOMAIN][entry.entry_id]["coordinator"].data == {"water-start": 1.0}
