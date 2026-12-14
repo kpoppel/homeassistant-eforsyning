@@ -369,19 +369,50 @@ class Eforsyning:
 
     def _get_api_server(self):
         _LOGGER.debug(f"Getting api server at supplier {self._supplierid}")
-        ## Get the URL to the REST API service
-        settingsURL = "umbraco/dff/dffapi/GetVaerkSettings?forsyningid="
+        ## Get the URL to the REST API service.
+        ## NOTE: The old endpoint
+        ##   https://eforsyning.dk/umbraco/dff/dffapi/GetVaerkSettings?forsyningid=<id>
+        ## has been removed (returns a 404 HTML page). The site now uses a
+        ## central plant list on umbraco.eforsyning.dk which contains the
+        ## appServerUri for every supplier. We look up our forsyningId there.
+        settingsURL = (
+            "https://umbraco.eforsyning.dk/umbraco/dff/dffapi/"
+            "GetVaerkerMedEforsyningerForTekniker"
+        )
         result = None
         try:
             result = requests.get(
-                self._base_url + settingsURL + self._supplierid,
+                settingsURL,
                 headers=self._create_headers(),
+                timeout=10,
             )
-        except requests.exceptions.RequestException:
-            raise HTTPFailed(result.raise_for_status())
+            result.raise_for_status()
+        except requests.exceptions.RequestException as err:
+            raise HTTPFailed(f"Failure fetching plant list: {err}")
 
-        result_json = result.json()
-        self._api_server = result_json["AppServerUri"]
+        try:
+            plants = result.json()
+        except ValueError as err:
+            raise HTTPFailed(
+                f"Plant list response is not JSON (status {result.status_code}): "
+                f"{result.text[:200]}"
+            )
+
+        match = next(
+            (
+                plant
+                for plant in plants
+                if str(plant.get("forsyningId", "")).lower()
+                == str(self._supplierid).lower()
+            ),
+            None,
+        )
+        if match is None or not match.get("appServerUri"):
+            raise HTTPFailed(
+                f"No appServerUri found for forsyningId {self._supplierid}"
+            )
+
+        self._api_server = str(match["appServerUri"]).rstrip("/") + "/"
 
         _LOGGER.debug(f"Done getting api server {self._api_server}")
 
