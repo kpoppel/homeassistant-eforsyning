@@ -1,0 +1,8 @@
+{
+  "url": "https://eforsyning.dk/login/<supplier-route>/forside",
+  "supplier_id": "<supplier-route-or-forsyningId>",
+  "consumer_number": "YOUR_CONSUMER_NUMBER",
+  "code": "YOUR_4DIGIT_CODE",
+  "remember_me": false,
+  "use_email_tab": false
+}

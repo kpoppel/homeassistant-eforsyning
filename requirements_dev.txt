@@ -3,3 +3,6 @@ colorlog==6.10.1
 homeassistant==2026.9.3
 pytest-homeassistant-custom-component
 pytest-asyncio
+
+# Debug scripts (scripts/login_replay.py)
+playwright==1.66.0

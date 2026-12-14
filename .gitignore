@@ -146,3 +146,8 @@ coverage.xml
 # Home Assistant configuration
 config/*
 !config/configuration.yaml
+
+# Debug scripts: local credentials and captured network traces
+# (commit scripts/login_config.json_tmpl as the template instead)
+tests/live/login_config.json
+tests/live/network_capture.json
