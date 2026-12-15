@@ -7,8 +7,11 @@ from .sensor import EforsyningSensor
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import MIN_TIME_BETWEEN_UPDATES
@@ -44,13 +47,18 @@ class EforsyningUpdateCoordinator(DataUpdateCoordinator):
         # Authenticate first. If this fails, abort the update - calling
         # get_latest() on an unauthenticated API object would build URLs
         # without a scheme (MissingSchema) because _api_server is empty.
+        #
+        # Only rejected credentials (authenticate() returns False) are an
+        # authentication failure, and Home Assistant stops updating after
+        # one. Any other error, such as a network problem, is temporary:
+        # UpdateFailed makes the sensors unavailable and the next scheduled
+        # update tries again.
         try:
             authenticated = await self.hass.async_add_executor_job(
                 self.api.authenticate
             )
         except Exception as error:
-            _LOGGER.exception("eForsyning authentication raised an exception")
-            raise ConfigEntryNotReady from error
+            raise UpdateFailed(f"eForsyning login failed: {error}") from error
 
         if not authenticated:
             _LOGGER.error("eForsyning login failed - aborting data update")
@@ -60,7 +68,9 @@ class EforsyningUpdateCoordinator(DataUpdateCoordinator):
         try:
             data = await self.hass.async_add_executor_job(self.api.get_latest)
         except Exception as error:
-            raise ConfigEntryNotReady from error
+            raise UpdateFailed(
+                f"Fetching eForsyning data failed: {type(error).__name__}: {error}"
+            ) from error
 
         # Return the data
         # The data is stored in the coordinator as a .data field.
