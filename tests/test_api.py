@@ -1,6 +1,18 @@
 from unittest.mock import Mock, patch
 
-from custom_components.eforsyning.pyeforsyning.eforsyning import Eforsyning
+import pytest
+import requests
+
+from custom_components.eforsyning.pyeforsyning.eforsyning import (
+    Eforsyning,
+    HTTPFailed,
+)
+
+# The retry delay is replaced with a mock in the tests below so they do not
+# actually wait between attempts.
+SLEEP = "custom_components.eforsyning.pyeforsyning.eforsyning.time.sleep"
+GET = "custom_components.eforsyning.pyeforsyning.eforsyning.requests.get"
+POST = "custom_components.eforsyning.pyeforsyning.eforsyning.requests.post"
 
 
 def response(status_code: int, body: dict) -> Mock:
@@ -96,6 +108,82 @@ def test_authenticate_returns_false_for_empty_token() -> None:
         # No live service is contacted: every requests.get call receives one
         # of the Mock responses above.
         assert api.authenticate() is False
+
+
+PLANTS = response(
+    200,
+    [{"forsyningId": "supplier", "appServerUri": "https://supplier.example/"}],
+)
+
+
+def test_request_retries_temporary_network_errors() -> None:
+    api = make_api()
+
+    # The first plant list request fails with a connection error (for example
+    # a DNS failure). The second attempt succeeds, so login goes through.
+    responses = [
+        requests.exceptions.ConnectionError("temporary"),
+        PLANTS,
+        response(200, {"Token": "server-token"}),
+        response(200, {"Result": 1}),
+    ]
+    with patch(GET, side_effect=responses) as get, patch(SLEEP) as sleep:
+        assert api.authenticate() is True
+
+    assert get.call_count == 4
+    sleep.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        # The plant list can not be fetched.
+        [requests.exceptions.ConnectionError("down")] * 3,
+        # The access token request times out.
+        [PLANTS] + [requests.exceptions.ReadTimeout("slow")] * 3,
+        # The login request can not connect.
+        [PLANTS, response(200, {"Token": "server-token"})]
+        + [requests.exceptions.ConnectionError("down")] * 3,
+    ],
+)
+def test_authenticate_raises_when_api_is_unreachable(responses) -> None:
+    api = make_api()
+
+    # A network problem says nothing about the credentials, so authenticate()
+    # must raise HTTPFailed instead of returning False (which means "wrong
+    # credentials"). The message must not leak the access token.
+    with patch(GET, side_effect=responses), patch(SLEEP):
+        with pytest.raises(HTTPFailed) as error:
+            api.authenticate()
+
+    assert "attempts" in str(error.value)
+
+
+def test_authenticate_raises_on_server_error_for_access_token() -> None:
+    api = make_api()
+
+    # A 5xx answer means the service is having trouble, not that the user
+    # name is wrong.
+    responses = [PLANTS, response(503, {})]
+    with patch(GET, side_effect=responses):
+        with pytest.raises(HTTPFailed):
+            api.authenticate()
+
+
+def test_billing_timeout_raises_http_failed() -> None:
+    api = make_api()
+    api._api_server = "https://supplier.example/"
+    api._access_token = "access-token"
+    api._x_session_id = "session"
+
+    # Previously this ended in "'NoneType' object has no attribute
+    # 'raise_for_status'", which hid the real cause.
+    with patch(POST, side_effect=requests.exceptions.ReadTimeout("slow")), patch(SLEEP):
+        with pytest.raises(HTTPFailed) as error:
+            api._get_billing_details()
+
+    assert "billing details" in str(error.value)
+    assert "access-token" not in str(error.value)
 
 
 def test_installations_selects_configured_installation() -> None:

@@ -9,11 +9,19 @@ import requests
 import http
 import logging
 import hashlib
+import time
 
 # Test
 import random
 
 _LOGGER = logging.getLogger(__name__)
+
+# Every request is attempted up to REQUEST_ATTEMPTS times when it fails with a
+# timeout or a connection error (including DNS failures). The wait between
+# attempts starts at REQUEST_RETRY_DELAY seconds and doubles each time.
+REQUEST_ATTEMPTS = 3
+REQUEST_RETRY_DELAY = 5
+REQUEST_TIMEOUT = 20
 
 
 class LoginFailed(Exception):
@@ -33,18 +41,53 @@ PLANT_LIST_URL = (
 )
 
 
+def _request(method: str, what: str, url: str, **kwargs):
+    """Call requests.get or requests.post, retrying temporary network errors.
+
+    Timeouts and connection errors are retried. If the last attempt also fails,
+    HTTPFailed is raised. HTTP error statuses are not retried here: the caller
+    receives the response and decides what it means.
+
+    The URL can contain the access token, so messages describe the request
+    with the short label in `what` instead of quoting the URL.
+    """
+    kwargs.setdefault("timeout", REQUEST_TIMEOUT)
+    delay = REQUEST_RETRY_DELAY
+    for attempt in range(1, REQUEST_ATTEMPTS + 1):
+        try:
+            return getattr(requests, method)(url, **kwargs)
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+        ) as err:
+            if attempt == REQUEST_ATTEMPTS:
+                raise HTTPFailed(
+                    f"Request for {what} failed after {attempt} attempts: "
+                    f"{type(err).__name__}"
+                ) from err
+            _LOGGER.warning(
+                f"Request for {what} failed ({type(err).__name__}), "
+                f"retrying in {delay} s"
+            )
+            time.sleep(delay)
+            delay *= 2
+        except requests.exceptions.RequestException as err:
+            raise HTTPFailed(
+                f"Request for {what} failed: {type(err).__name__}"
+            ) from err
+
+
 def fetch_plants(timeout: int = 10) -> list:
     """Fetch the central supplier plant list (unauthenticated).
 
     Returns the raw list of plant dictionaries as published by the API.
     Raises HTTPFailed if the request fails or the response is not a list.
     """
-    result = None
+    result = _request("get", "plant list", PLANT_LIST_URL, timeout=timeout)
     try:
-        result = requests.get(PLANT_LIST_URL, timeout=timeout)
         result.raise_for_status()
     except requests.exceptions.RequestException as err:
-        raise HTTPFailed(f"Failure fetching plant list: {err}")
+        raise HTTPFailed(f"Failure fetching plant list: {err}") from err
 
     try:
         plants = result.json()
@@ -108,7 +151,7 @@ class Eforsyning:
         _LOGGER.debug(f"Getting userinfo from API (ebrugerinfo)")
         userinfoURL = self._api_server + "api/getebrugerinfo?id=" + self._access_token
         _LOGGER.debug(f"Trying: {userinfoURL}")
-        result = requests.get(userinfoURL, timeout=5)
+        result = _request("get", "user info", userinfoURL)
         # Instead of converting with result.json() this is also possible:
         #    euser_id = str(result_dict['id'])
 
@@ -155,8 +198,12 @@ class Eforsyning:
 
         headers = self._create_headers()
 
-        result = requests.post(
-            installationsURL, data=json.dumps(data), timeout=10, headers=headers
+        result = _request(
+            "post",
+            "installations",
+            installationsURL,
+            data=json.dumps(data),
+            headers=headers,
         )
 
         _LOGGER.debug(
@@ -224,7 +271,9 @@ class Eforsyning:
         _LOGGER.debug(f"Trying: {getaktuelaarsmaerkeURL}")
         headers = self._create_headers()
 
-        result = requests.post(getaktuelaarsmaerkeURL, timeout=10, headers=headers)
+        result = _request(
+            "post", "latest year", getaktuelaarsmaerkeURL, headers=headers
+        )
 
         _LOGGER.debug(
             f"Response from API. Status: {result.status_code}, Body: {result.text}"
@@ -345,21 +394,13 @@ class Eforsyning:
         }
 
         _LOGGER.debug(f"POST data to API. {data}")
-        result = None
-        try:
-            result = requests.post(
-                self._api_server + post_meter_data_url,
-                data=json.dumps(data),
-                timeout=10,
-                headers=headers,
-            )
-        except requests.exceptions.Timeout:
-            _LOGGER.warning(f"API access timed out.  No data retrieved")
-            return result
-
-        except requests.exceptions.RequestException:
-            _LOGGER.warning(f"RequestException {result}")
-            raise HTTPFailed(result.raise_for_status())
+        result = _request(
+            "post",
+            "meter data",
+            self._api_server + post_meter_data_url,
+            data=json.dumps(data),
+            headers=headers,
+        )
 
         _LOGGER.debug(
             f"Done getting time series {result.status_code}, Body: {result.text}"
@@ -386,16 +427,13 @@ class Eforsyning:
         data = {"aktivnr": 0, "beregnetVarmeRegnskab": "faktisk"}
 
         _LOGGER.debug(f"POST to API")
-        result = None
-        try:
-            result = requests.post(
-                self._api_server + post_billing_data_url,
-                data=json.dumps(data),
-                timeout=10,
-                headers=headers,
-            )
-        except requests.exceptions.RequestException:
-            raise HTTPFailed(result.raise_for_status())
+        result = _request(
+            "post",
+            "billing details",
+            self._api_server + post_billing_data_url,
+            data=json.dumps(data),
+            headers=headers,
+        )
 
         _LOGGER.debug(
             f"Done getting billing details {result.status_code}"
@@ -443,15 +481,18 @@ class Eforsyning:
             + self._username
         )
 
-        result = None
-        try:
-            result = requests.get(security_token_url, headers=self._create_headers())
-        except requests.exceptions.RequestException as err:
-            raise LoginFailed(
-                f"Failure on HTTP request during access token aquisition: {err}"
-            )
-            return False
+        result = _request(
+            "get",
+            "access token",
+            security_token_url,
+            headers=self._create_headers(),
+        )
 
+        if result.status_code >= 500:
+            # A server error says nothing about the credentials.
+            raise HTTPFailed(
+                f"Not able to get access token. HTTP status: {result.status_code}."
+            )
         if result.status_code != 200:
             raise LoginFailed(
                 f"Not able to get access token. HTTP status: {result.status_code}.  Probably a wrong username."
@@ -478,14 +519,12 @@ class Eforsyning:
             + self._username
             + "/installation/1/id/"
         )
-        result = None
-        try:
-            result = requests.get(
-                self._api_server + auth_url + self._access_token,
-                headers=self._create_headers(),
-            )
-        except requests.exceptions.RequestException:
-            raise HTTPFailed(result.raise_for_status())
+        result = _request(
+            "get",
+            "login",
+            self._api_server + auth_url + self._access_token,
+            headers=self._create_headers(),
+        )
 
         result_json = result.json()
         result_status = result_json["Result"]
@@ -499,7 +538,9 @@ class Eforsyning:
     def authenticate(self):
         """Perform the login process:
         First retrieve the API server, next get an access token, last use the token to authenticate.
-        If any of these raises an exception, login failed miserably.
+        Returns False if the credentials are rejected. Raises HTTPFailed if the
+        API can not be reached or answers with a server error, because that
+        says nothing about the credentials.
         """
         try:
             self._x_session_id = "".join(
@@ -508,7 +549,7 @@ class Eforsyning:
             self._get_api_server()
             self._get_access_token()
             self._login()
-        except (LoginFailed, HTTPFailed) as err:
+        except LoginFailed as err:
             _LOGGER.error(err)
             return False
         return True
