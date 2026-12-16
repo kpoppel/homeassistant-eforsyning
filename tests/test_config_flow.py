@@ -251,3 +251,99 @@ async def test_reconfigure_preserves_entity_identity(
         hass.config_entries.async_get_entry(entry.entry_id).data["entity_identity"]
         == "stable-entry-identity"
     )
+
+
+async def test_reauth_flow_updates_credentials(hass, enable_custom_integrations) -> None:
+    # When the coordinator raises ConfigEntryAuthFailed, Home Assistant starts
+    # a reauth flow. This test verifies the flow asks for new credentials,
+    # validates them, and updates the existing entry instead of creating a new
+    # one.
+    from custom_components.eforsyning.pyeforsyning.eforsyning import LoginFailed
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "username": "user",
+            "password": "old-password",
+            "supplierid": "supplier-uuid-1",
+            "entityname": "Test heating",
+            "billing_period_skew": False,
+            "is_water_supply": False,
+            "installation_id": "1",
+        },
+        title="Eforsyning supplier",
+        version=3,
+    )
+    await hass.config_entries.async_add(entry)
+
+    with (
+        # The first authenticate() call fails (simulating the stored password
+        # being rejected), then succeeds after the user enters a new one.
+        patch(
+            "custom_components.eforsyning.config_flow.Eforsyning.authenticate",
+            side_effect=[LoginFailed("bad credentials"), True],
+        ),
+        patch(
+            "custom_components.eforsyning.coordinator.Eforsyning.authenticate",
+            side_effect=[LoginFailed("bad credentials"), True],
+        ),
+        patch(
+            "custom_components.eforsyning.config_flow.Eforsyning.get_installations",
+            return_value=[
+                {
+                    "InstallationNr": 1,
+                    "AktivNr": 10,
+                    "MålerNr": "meter-1",
+                    "Adresse": "Main Street 1",
+                }
+            ],
+        ),
+        patch(
+            "custom_components.eforsyning.async_setup_entry",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+    ):
+        # Start the reauth flow as Home Assistant would after ConfigEntryAuthFailed.
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "reauth", "entry_id": entry.entry_id},
+            data=entry.data,
+        )
+
+        # The flow should show the reauth_confirm form asking for credentials.
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == "reauth_confirm"
+
+        # Submit new credentials. The first authenticate() call fails (LoginFailed),
+        # so the flow should show an error and stay on the same step.
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={"username": "user", "password": "new-password"},
+        )
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == "reauth_confirm"
+        assert result["errors"]["base"] == "invalid_auth"
+
+        # Submit again. Now authenticate() succeeds (second side_effect value).
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={"username": "user", "password": "new-password"},
+        )
+        # The flow advances to the installation step.
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == "installation"
+
+        # Submit the installation selection to complete reauth.
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"installation_id": "1"}
+        )
+        # Completing reauth triggers an integration reload. Let the reload finish.
+        await hass.async_block_till_done()
+
+    # The entry should now have the new password and still be the same entry.
+    # The title is rebuilt from the supplier data, so it may differ from the
+    # original title but the entry identity must be preserved.
+    updated_entry = hass.config_entries.async_get_entry(entry.entry_id)
+    assert updated_entry.data["password"] == "new-password"
+    assert updated_entry.entry_id == entry.entry_id

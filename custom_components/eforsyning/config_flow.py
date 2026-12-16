@@ -257,6 +257,72 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_updates=data,
         )
 
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reauthentication triggered by ConfigEntryAuthFailed.
+
+        The coordinator raises ConfigEntryAuthFailed when the API rejects the
+        stored credentials. Home Assistant then starts this flow so the user
+        can enter a new password without removing and re-adding the entry.
+        """
+        self._pending_data = dict(entry_data or {})
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for new credentials and validate them."""
+        entry = self._get_reauth_entry()
+
+        data_schema = vol.Schema(
+            {
+                vol.Required(
+                    "username",
+                    default=entry.data.get("username", ""),
+                ): str,
+                vol.Required(
+                    "password",
+                    default="",
+                ): str,
+            }
+        )
+
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=data_schema,
+            )
+
+        errors: dict[str, str] = {}
+
+        # Merge the new credentials into the stored entry data so the rest of
+        # the configuration (supplier, installation, options) is preserved.
+        data = {**entry.data, **user_input}
+
+        try:
+            info = await validate_input(self.hass, data)
+        except CannotConnect:
+            errors["base"] = "cannot_connect"
+        except InvalidAuth:
+            errors["base"] = "invalid_auth"
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.exception("Unexpected exception")
+            errors["base"] = "unknown"
+        else:
+            self._installations = info["installations"]
+            self._pending_data = data
+            self._pending_info = info
+            self._pending_entry = entry
+            # Reuse the installation step: when _pending_entry is set it
+            # updates the existing entry and reloads it instead of creating a
+            # new one.
+            return await self.async_step_installation()
+
+        return self.async_show_form(
+            step_id="reauth_confirm", data_schema=data_schema, errors=errors
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

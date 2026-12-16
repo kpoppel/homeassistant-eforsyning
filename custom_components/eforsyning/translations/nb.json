@@ -21,8 +21,14 @@
                 "data": {
                     "installation_id": "Installation"
                 },
-                "title": "Vælg installation"
-            }
+                "title": "Vælg installation"            },
+            "reauth_confirm": {
+                "data": {
+                    "username": "Brugernavn",
+                    "password": "Kodeord"
+                },
+                "description": "Leverandøren afviste de gemte legitimationsoplysninger. Indtast brugernavn og en ny adgangskode.",
+                "title": "Godkend igen"            }
         },
         "title": "Eforsyning"
     }

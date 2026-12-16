@@ -19,6 +19,14 @@
         "data": {
           "installation_id": "Installation"
         }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate",
+        "description": "The supplier rejected the stored credentials. Enter the username and a new password.",
+        "data": {
+          "username": "User name",
+          "password": "Password"
+        }
       }
     },
     "error": {

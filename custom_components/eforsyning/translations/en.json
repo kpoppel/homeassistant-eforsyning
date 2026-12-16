@@ -22,6 +22,14 @@
                     "installation_id": "Installation"
                 },
                 "title": "Select installation"
+            },
+            "reauth_confirm": {
+                "data": {
+                    "username": "User name",
+                    "password": "Password"
+                },
+                "description": "The supplier rejected the stored credentials. Enter the username and a new password.",
+                "title": "Reauthenticate"
             }
         },
         "title": "Eforsyning"
